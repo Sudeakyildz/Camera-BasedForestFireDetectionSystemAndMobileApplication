@@ -1,8 +1,45 @@
-*.apk
-*.h5
+# Python / model artifacts
 *.pt
 *.pth
-*.weights
-BitirmeEkranGörüntüleri/
-MASKRCNN/
-YOLO/
+__pycache__/
+*.pyc
+venv/
+.venv/
+runs/
+
+# Secrets
+firebase-service-account.json
+google-services.json
+.env
+
+# Node / Expo
+node_modules/
+.expo/
+
+# Android
+*.apk
+*.aab
+*.keystore
+*.jks
+mobile/android/build/
+mobile/android/.gradle/
+
+# OS
+.DS_Store
+Thumbs.db
+yolo_server.log
+maskrcnn_server.log
+hybrid_server.log
+*.log
+
+# Veri setleri ve egitim ciktilari (cok buyuk; GitHub'a yuklenmez)
+YOLO/images/
+YOLO/labels/
+YOLO/FIRE/
+YOLO/videolar/
+YOLO/runs/
+MASKRCNN/FIRE/
+MASKRCNN/epoch/
+MASKRCNN/MASKRCNN_trained_models/
+mobile/android/app/build/
+mobile/.expo/

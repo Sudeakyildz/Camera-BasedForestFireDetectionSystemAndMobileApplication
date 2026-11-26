@@ -1,0 +1,30 @@
+============================================
+  SUNUCU: FIREBASE ADMIN (FCM ile bildirim)
+============================================
+
+Uygulama kapaliyken bildirimin gelmesi icin sunucuda Firebase Admin
+kullaniliyor. Tek seferlik kurulum:
+
+1) Firebase Console: https://console.firebase.google.com
+   -> SudeApp (veya kullandigin proje) -> Proje ayarlari (disli)
+
+2) "Hizmet hesaplari" / "Service accounts" sekmesine git.
+   "Yeni ozel anahtar olustur" / "Generate new private key" ile
+   bir JSON dosyasi indir.
+
+3) Bu JSON dosyasini su isimle ve konumda kaydet:
+   YOLO/firebase-service-account.json
+   (YOLO klasorunun icine, local_inference.py ile ayni yerde)
+
+4) Mask R-CNN kullaniyorsan ayni dosyayi kopyala:
+   MASKRCNN/firebase-service-account.json
+
+5) Sunucu tarafinda Firebase Admin kur:
+   pip install firebase-admin
+
+6) YOLO'yu calistir. Konsolda su mesaji gormelisin:
+   [Push] Firebase Admin baslatildi; FCM ile bildirim gonderilecek.
+
+Mobil uygulama artik FCM token gonderiyor (Expo'ya bagimlilik yok).
+Sunucu once FCM token'lara Firebase Admin ile gonderir; FCM token
+yoksa eski Expo token'lara gonderir.

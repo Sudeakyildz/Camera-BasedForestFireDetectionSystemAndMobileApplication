@@ -1,0 +1,17 @@
+# Mask R-CNN Yangın Tespit Veri Seti
+# YOLO data.yaml ile aynı mantık: path, train/val/test, sınıflar
+
+path: .
+# Eğitim/validation kaynakları (VIA + Roboflow birleşik; val_split ile ayrılır)
+via_json: MaskRcnn_coco.json
+roboflow_json: Roboflow_coco.json
+via_images_dir: FIRE/Train
+roboflow_images_dir: FIRE/trainn
+# Test seti (ayrı klasör)
+test_images_dir: FIRE/Test
+val_split: 0.2
+
+# Sınıflar (YOLO ile aynı)
+names:
+  0: fire
+nc: 1

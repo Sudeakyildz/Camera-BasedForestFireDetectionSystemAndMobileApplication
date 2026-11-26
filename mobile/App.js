@@ -20,15 +20,37 @@ import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
 
 const STORAGE_KEYS = {
-  YOLO_URL: '@fire_app_yolo_url',
-  MASKRCNN_URL: '@fire_app_maskrcnn_url',
+  yolo: '@fire_app_yolo_url',
+  maskrcnn: '@fire_app_maskrcnn_url',
+  hybrid: '@fire_app_hybrid_url',
   MODEL: '@fire_app_model',
 };
 
 // Bilgisayarinizin yerel WiFi IP'sini girin (CMD: ipconfig). Ornek: 192.168.1.10
-const DEFAULT_YOLO_URL = 'http://192.168.1.1:8000';
-const DEFAULT_MASKRCNN_URL = 'http://192.168.1.1:8001';
+const DEFAULT_IP = '192.168.1.74';
+const MODELS = [
+  { id: 'yolo', label: 'YOLO', port: 8000, color: '#238636' },
+  { id: 'hybrid', label: 'YOLO + World', port: 8002, color: '#9e6a03' },
+  { id: 'maskrcnn', label: 'Mask R-CNN', port: 8001, color: '#1f6feb' },
+];
+const DEFAULT_URLS = Object.fromEntries(MODELS.map((m) => [m.id, `http://${DEFAULT_IP}:${m.port}`]));
 const DEFAULT_MODEL = 'yolo';
+const modelInfo = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
+
+const cleanUrl = (u) => (u || '').trim().replace(/\/+$/, '');
+
+// Zaman asimli fetch: sunucu kapaliysa arayuz takilmasin
+async function fetchJson(url, timeoutMs = 2500) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { signal: ctrl.signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json();
+  } finally {
+    clearTimeout(t);
+  }
+}
 
 const appStateRef = { current: AppState.currentState };
 Notifications.setNotificationHandler({
@@ -62,27 +84,29 @@ export default function App() {
 
   // Birleşik ayarlar: model tipi + sunucu URL'leri
   const [model, setModel] = useState(DEFAULT_MODEL);
-  const [yoloUrl, setYoloUrl] = useState(DEFAULT_YOLO_URL);
-  const [maskRcnnUrl, setMaskRcnnUrl] = useState(DEFAULT_MASKRCNN_URL);
+  const [urls, setUrls] = useState(DEFAULT_URLS);
+  const [connected, setConnected] = useState(null); // aktif model: true/false/null
+  const [overview, setOverview] = useState({}); // id -> { online, event }
+  const [showCompare, setShowCompare] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
 
-  const getHost = () => {
-    const url = model === 'yolo' ? yoloUrl : maskRcnnUrl;
-    return url.replace(/\/$/, '');
-  };
+  const getHost = () => cleanUrl(urls[model]);
 
   useEffect(() => {
     const loadSettings = async () => {
       try {
-        const [savedYolo, savedMask, savedModel] = await Promise.all([
-          AsyncStorage.getItem(STORAGE_KEYS.YOLO_URL),
-          AsyncStorage.getItem(STORAGE_KEYS.MASKRCNN_URL),
+        const saved = await Promise.all([
+          ...MODELS.map((m) => AsyncStorage.getItem(STORAGE_KEYS[m.id])),
           AsyncStorage.getItem(STORAGE_KEYS.MODEL),
         ]);
-        if (savedYolo) setYoloUrl(savedYolo);
-        if (savedMask) setMaskRcnnUrl(savedMask);
-        if (savedModel === 'yolo' || savedModel === 'maskrcnn') setModel(savedModel);
+        const next = { ...DEFAULT_URLS };
+        MODELS.forEach((m, i) => {
+          if (saved[i]) next[m.id] = saved[i];
+        });
+        setUrls(next);
+        const savedModel = saved[MODELS.length];
+        if (MODELS.some((m) => m.id === savedModel)) setModel(savedModel);
       } catch (e) {}
       setSettingsLoaded(true);
     };
@@ -91,9 +115,10 @@ export default function App() {
 
   const saveSettings = async () => {
     try {
+      const cleaned = Object.fromEntries(MODELS.map((m) => [m.id, cleanUrl(urls[m.id])]));
+      setUrls(cleaned);
       await Promise.all([
-        AsyncStorage.setItem(STORAGE_KEYS.YOLO_URL, yoloUrl),
-        AsyncStorage.setItem(STORAGE_KEYS.MASKRCNN_URL, maskRcnnUrl),
+        ...MODELS.map((m) => AsyncStorage.setItem(STORAGE_KEYS[m.id], cleaned[m.id])),
         AsyncStorage.setItem(STORAGE_KEYS.MODEL, model),
       ]);
       setShowSettings(false);
@@ -155,7 +180,7 @@ export default function App() {
   const lastFireDetectedAtRef = useRef(0);
 
   const registerPushToken = React.useCallback(async () => {
-    const host = model === 'yolo' ? yoloUrl.replace(/\/$/, '') : maskRcnnUrl.replace(/\/$/, '');
+    const host = cleanUrl(urls[model]);
     const { status: perm } = await Notifications.getPermissionsAsync();
     if (perm !== 'granted') return;
     const payload = {};
@@ -183,7 +208,7 @@ export default function App() {
       } catch (e) {}
       if (i < 2) await new Promise((r) => setTimeout(r, 2000));
     }
-  }, [model, yoloUrl, maskRcnnUrl]);
+  }, [model, urls]);
 
   useEffect(() => {
     if (!settingsLoaded) return;
@@ -199,9 +224,8 @@ export default function App() {
     })();
     const statusTimer = setInterval(async () => {
       try {
-        const host = model === 'yolo' ? yoloUrl.replace(/\/$/, '') : maskRcnnUrl.replace(/\/$/, '');
-        const r = await fetch(`${host}/status`);
-        const j = await r.json();
+        const j = await fetchJson(`${cleanUrl(urls[model])}/status`);
+        setConnected(true);
         const ev = j?.last_event || null;
         setStatus(ev);
         if (ev?.type === 'fire_detected') lastFireDetectedAtRef.current = Date.now();
@@ -222,10 +246,37 @@ export default function App() {
           }
         }
         if (ev?.type === 'fire_cleared') lastNotifiedFireRef.current = null;
-      } catch (e) {}
+      } catch (e) {
+        setConnected(false);
+      }
     }, 1000);
     return () => clearInterval(statusTimer);
-  }, [settingsLoaded, model, yoloUrl, maskRcnnUrl, registerPushToken]);
+  }, [settingsLoaded, model, urls, registerPushToken]);
+
+  // Karsilastirma ekrani: uc sunucunun durumunu ayni anda sorgula
+  useEffect(() => {
+    if (!showCompare) return;
+    let alive = true;
+    const poll = async () => {
+      const entries = await Promise.all(
+        MODELS.map(async (m) => {
+          try {
+            const j = await fetchJson(`${cleanUrl(urls[m.id])}/status`);
+            return [m.id, { online: true, event: j?.last_event || null }];
+          } catch (e) {
+            return [m.id, { online: false, event: null }];
+          }
+        })
+      );
+      if (alive) setOverview(Object.fromEntries(entries));
+    };
+    poll();
+    const t = setInterval(poll, 2000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [showCompare, urls]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
@@ -274,7 +325,12 @@ export default function App() {
     Linking.openURL('tel:112');
   };
 
-  const modelLabel = model === 'yolo' ? 'YOLO' : 'Mask R-CNN';
+  const modelLabel = modelInfo(model).label;
+
+  const isAlarm =
+    connected !== false &&
+    (status?.type === 'fire_detected' ||
+      (status?.type === 'fire_cleared' && Date.now() - lastFireDetectedAtRef.current < 3000));
 
   if (showSettings) {
     return (
@@ -295,41 +351,75 @@ export default function App() {
         <ScrollView style={styles.settingsScroll} contentContainerStyle={styles.settingsContent}>
           <Text style={styles.settingsSection}>Aktif model</Text>
           <View style={styles.modelRow}>
-            <TouchableOpacity
-              style={[styles.modelBtn, model === 'yolo' && styles.modelBtnActive]}
-              onPress={() => setModel('yolo')}
-            >
-              <Text style={styles.modelBtnText}>YOLO</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.modelBtn, model === 'maskrcnn' && styles.modelBtnActive]}
-              onPress={() => setModel('maskrcnn')}
-            >
-              <Text style={styles.modelBtnText}>Mask R-CNN</Text>
-            </TouchableOpacity>
+            {MODELS.map((m) => (
+              <TouchableOpacity
+                key={m.id}
+                style={[styles.modelBtn, model === m.id && styles.modelBtnActive]}
+                onPress={() => {
+                  setModel(m.id);
+                  setConnected(null);
+                  setStatus(null);
+                }}
+              >
+                <Text style={styles.modelBtnText}>{m.label}</Text>
+              </TouchableOpacity>
+            ))}
           </View>
-          <Text style={styles.settingsSection}>YOLO sunucu adresi</Text>
-          <TextInput
-            style={styles.input}
-            value={yoloUrl}
-            onChangeText={setYoloUrl}
-            placeholder="http://192.168.1.10:8000"
-            placeholderTextColor="#6e7681"
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <Text style={styles.settingsSection}>Mask R-CNN sunucu adresi</Text>
-          <TextInput
-            style={styles.input}
-            value={maskRcnnUrl}
-            onChangeText={setMaskRcnnUrl}
-            placeholder="http://192.168.1.10:8001"
-            placeholderTextColor="#6e7681"
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
+          {MODELS.map((m) => (
+            <View key={m.id}>
+              <Text style={styles.settingsSection}>{m.label} sunucu adresi</Text>
+              <TextInput
+                style={styles.input}
+                value={urls[m.id]}
+                onChangeText={(v) => setUrls((prev) => ({ ...prev, [m.id]: v }))}
+                placeholder={`http://${DEFAULT_IP}:${m.port}`}
+                placeholderTextColor="#6e7681"
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+              />
+            </View>
+          ))}
           <Text style={styles.settingsHint}>
             Bilgisayar IP'sini (ipconfig) girip portu ekleyin. Aynı WiFi'de olun.
+          </Text>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  if (showCompare) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <StatusBar style="light" />
+        <View style={styles.liveHeader}>
+          <View>
+            <Text style={styles.liveTitle}>Model Karşılaştırma</Text>
+            <Text style={styles.liveSubtitle}>Üç sunucunun anlık durumu</Text>
+          </View>
+          <TouchableOpacity style={styles.closeBtn} onPress={() => setShowCompare(false)}>
+            <Text style={styles.closeBtnText}>Kapat</Text>
+          </TouchableOpacity>
+        </View>
+        <ScrollView contentContainerStyle={styles.settingsContent}>
+          {MODELS.map((m) => {
+            const o = overview[m.id];
+            const fire = o?.event?.type === 'fire_detected';
+            return (
+              <View key={m.id} style={[styles.statusCard, { marginHorizontal: 0, marginTop: 0, marginBottom: 12 }]}>
+                <View style={[styles.statusIndicator, !o?.online ? styles.statusOff : fire ? styles.statusAlarm : styles.statusOk]} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.statusValue}>{m.label}</Text>
+                  <Text style={styles.statusLabel}>{urls[m.id]}</Text>
+                </View>
+                <Text style={[styles.statusValue, fire && styles.statusValueAlarm]}>
+                  {!o ? '...' : !o.online ? 'Bağlantı yok' : fire ? 'Yangın!' : 'Sorun yok'}
+                </Text>
+              </View>
+            );
+          })}
+          <Text style={styles.settingsHint}>
+            Üç modeli aynı kamerada aynı anda çalıştırmak yerine tek tek açıp Canlı Yayın'dan izlemeniz daha güvenilirdir. Sayısal karşılaştırma için masaüstünde compare_models.py kullanılır.
           </Text>
         </ScrollView>
       </SafeAreaView>
@@ -370,7 +460,7 @@ export default function App() {
         <Text style={styles.title}>Yangın Tespit</Text>
         <Text style={styles.subtitle}>Canlı izleme ve alarm</Text>
         <View style={styles.headerRow}>
-          <View style={[styles.badge, model === 'yolo' ? styles.badgeYolo : styles.badgeMask]}>
+          <View style={[styles.badge, { backgroundColor: modelInfo(model).color }]}>
             <Text style={styles.badgeText}>{modelLabel}</Text>
           </View>
           <TouchableOpacity style={styles.settingsBtn} onPress={() => setShowSettings(true)}>
@@ -380,10 +470,10 @@ export default function App() {
       </View>
 
       <View style={styles.statusCard}>
-        <View style={[styles.statusIndicator, (status?.type === 'fire_detected' || (status?.type === 'fire_cleared' && Date.now() - lastFireDetectedAtRef.current < 3000)) ? styles.statusAlarm : styles.statusOk]} />
+        <View style={[styles.statusIndicator, connected === false ? styles.statusOff : isAlarm ? styles.statusAlarm : styles.statusOk]} />
         <Text style={styles.statusLabel}>Sistem durumu</Text>
-        <Text style={[styles.statusValue, (status?.type === 'fire_detected' || (status?.type === 'fire_cleared' && Date.now() - lastFireDetectedAtRef.current < 3000)) && styles.statusValueAlarm]}>
-          {(status?.type === 'fire_detected' || (status?.type === 'fire_cleared' && Date.now() - lastFireDetectedAtRef.current < 3000)) ? 'Yangın tespit edildi' : 'Bekleniyor'}
+        <Text style={[styles.statusValue, isAlarm && styles.statusValueAlarm]}>
+          {connected === false ? 'Bağlantı yok' : isAlarm ? 'Yangın tespit edildi' : 'Bekleniyor'}
         </Text>
       </View>
 
@@ -391,6 +481,10 @@ export default function App() {
         <TouchableOpacity style={styles.primaryBtn} onPress={() => setShowLive(true)} activeOpacity={0.8}>
           <Text style={styles.primaryBtnText}>Canlı Yayın</Text>
           <Text style={styles.primaryBtnHint}>Kamera görüntüsünü aç</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.secondaryBtn} onPress={() => setShowCompare(true)} activeOpacity={0.8}>
+          <Text style={styles.primaryBtnText}>Modelleri Karşılaştır</Text>
+          <Text style={styles.primaryBtnHint}>YOLO, YOLO + World, Mask R-CNN durumu</Text>
         </TouchableOpacity>
         <TouchableOpacity style={styles.emergencyBtn} onPress={callEmergency} activeOpacity={0.8}>
           <Text style={styles.emergencyBtnText}>112 Acil Ara</Text>
@@ -476,6 +570,16 @@ const styles = StyleSheet.create({
   statusOk: {
     backgroundColor: '#3fb950',
   },
+  statusOff: {
+    backgroundColor: '#6e7681',
+  },
+  secondaryBtn: {
+    backgroundColor: '#30363d',
+    paddingVertical: 16,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    marginBottom: 12,
+  },
   statusAlarm: {
     backgroundColor: '#f85149',
   },
@@ -547,6 +651,7 @@ const styles = StyleSheet.create({
   },
   modelRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 12,
   },
   modelBtn: {

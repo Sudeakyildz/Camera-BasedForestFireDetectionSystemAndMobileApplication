@@ -1,0 +1,15 @@
+# YOLOv8 Orman Yangini Tespit Veri Seti
+# Mask R-CNN (COCO) formatindan donusturulmustur
+
+# path: Eğitim/çıkarım YOLO klasöründen çalıştırılıyorsa '.' kullanın (taşınabilir)
+path: .
+train: images/train  # train images (relative to 'path')
+val: images/val      # val images (relative to 'path')
+test: images/test    # test images (optional, relative to 'path')
+
+# Classes
+names:
+  0: fire
+
+# Number of classes
+nc: 1
